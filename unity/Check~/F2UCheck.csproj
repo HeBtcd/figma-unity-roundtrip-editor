@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>F2UCheck</AssemblyName>
+    <RootNamespace>F2U</RootNamespace>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Runtime/FigmaMirror.cs" />
+    <Compile Include="../Runtime/FigmaPure.cs" />
+    <Compile Include="../Editor/AssemblyInfo.cs" />
+    <Compile Include="../Editor/Core/*.cs" />
+    <Compile Include="../Editor/Core/RoundtripCore/*.cs" />
+    <Compile Include="../Editor/Adapters/TextCache.cs" />
+    <Compile Include="../Editor/EditorFold.cs" />
+    <Compile Include="../Editor/Adapters/Gids.cs" />
+    <Compile Include="../Editor/Adapters/Mirror.cs" />
+    <Compile Include="Program.cs" />
+  </ItemGroup>
+</Project>

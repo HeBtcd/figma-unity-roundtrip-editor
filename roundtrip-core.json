@@ -1,0 +1,15 @@
+{
+    "repository":  "https://github.com/HeBtcd/roundtrip-core.git",
+    "branch":  "main",
+    "commit":  "283b8856395c3158cbb2deed0fce10c7608c0ac2",
+    "targetDir":  "unity/Editor/Core/RoundtripCore",
+    "files":  {
+                  "Baseline.cs":  "d2928a1772d373cd416151845630a1b286b2b18a8a173b803cc134265461da1b",
+                  "CanonicalJson.cs":  "aee1e2afbf3716ebe0e106231ecb09268e0d12337591660346d4ca7820875096",
+                  "Dependencies.cs":  "9db4c0dc6f85f01bfd1c85ce1db96eca6ddf80e7a55d8656bc6ac24119cd26aa",
+                  "Placement.cs":  "a031443d06ee8cb34bed719e872ee41bd12b46c28e61b143f9b5369f0aa66591",
+                  "Rules.cs":  "e4ad6fd9c487db65c4cff35faf3f5057ac5fcb5a54d096497f9b513a2c91fbd8",
+                  "Slots.cs":  "e6721224bad578e03c3a5903e2e2964eadfda617c9a91848b47161e58e62a1dc",
+                  "Topology.cs":  "bc14ff16d935dc5cc9b57d5ff44cc0319c3856b55a76d63209540f955077a833"
+              }
+}

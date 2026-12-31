@@ -1,0 +1,21 @@
+{
+    "name":  "figma-unity-roundtrip-editor",
+    "version":  "0.5.0",
+    "description":  "Unity Editor UI and in-process integration for Figma-to-Unity roundtrip powered by roundtrip-core.",
+    "license":  "MIT",
+    "type":  "module",
+    "engines":  {
+                    "node":  "\u003e=22.15"
+                },
+    "repository":  {
+                       "type":  "git",
+                       "url":  "https://github.com/HeBtcd/figma-unity-roundtrip-editor.git"
+                   },
+    "dependencies":  {
+                         "figma-adapter":  "github:HeBtcd/figma-adapter"
+                     },
+    "scripts":  {
+                    "render:selftest":  "node render/figma-render.mjs --selftest",
+                    "check:editor":  "dotnet run --project unity/Check~/F2UCheck.csproj"
+                }
+}
