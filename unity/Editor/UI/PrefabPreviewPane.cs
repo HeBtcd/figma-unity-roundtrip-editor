@@ -208,8 +208,7 @@ namespace F2U
             }
         }
 
-        public async Task RenderAsync(TreeNode selectedNode, GameObject unityObj,
-            Func<Dictionary<string, object>, Dictionary<string, object>> reqFactory,
+        public void Render(TreeNode selectedNode, GameObject unityObj,
             Func<string, string> figmaKindOf,
             Action<bool> onBusyChanged = null)
         {
@@ -249,24 +248,22 @@ namespace F2U
 
                 if (selectedNode != null && selectedNode.skip == null)
                 {
-                    var req = reqFactory(new Dictionary<string, object> { ["node"] = selectedNode.id });
-                    var answer = await Kernel.Run("preview", req, ticket, t);
+                    var answer = InProcess.InProcessKernel.GetPreview(Workspace.instance, selectedNode.id);
                     if (!wanted()) return;
-                    if (!answer.At("ok").Flag())
+                    if (!answer.ok)
                     {
-                        if (!answer.At("superseded").Flag())
-                            SetResult(false, answer.At("error").Str() ?? "Preview failed");
+                        SetResult(false, answer.error ?? "Preview failed");
                         return;
                     }
 
-                    var data = PreviewAnswer.Read(answer);
-                    if (data.skipped || data.added.Count == 0)
+                    var data = answer.preview;
+                    if (data == null || data.skipped || data.added.Count == 0)
                     {
                         SetResult(false, null);
                         return;
                     }
 
-                    var rendered = CaptureDryRunPreview(answer, data, figmaKindOf, out var err);
+                    var rendered = CaptureDryRunPreview(answer.addPlan, data, figmaKindOf, out var err);
                     if (!wanted()) return;
                     SetResult(rendered, err);
                     return;
@@ -301,7 +298,7 @@ namespace F2U
             }
         }
 
-        bool CaptureDryRunPreview(Dictionary<string, object> rawAnswer, PreviewAnswer data, Func<string, string> figmaKindOf, out string error)
+        bool CaptureDryRunPreview(AddPlan addPlan, PreviewAnswer data, Func<string, string> figmaKindOf, out string error)
         {
             error = null;
             try
@@ -312,7 +309,7 @@ namespace F2U
                 var holder = new GameObject("_preview_holder") { hideFlags = HideFlags.HideAndDontSave };
                 SceneManager.MoveGameObjectToScene(holder, persistentScene);
 
-                Apply.Add(rawAnswer, "", holder.transform, out var made, out _, out var problem);
+                Apply.Add(addPlan, "", holder.transform, out var made, out _, out var problem);
                 if (made == null || made.Count == 0)
                 {
                     Object.DestroyImmediate(holder);

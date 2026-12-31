@@ -203,7 +203,7 @@ namespace F2U
             root.RegisterCallback<KeyDownEvent>(OnWindowKeyDown, TrickleDown.TrickleDown);
 
             actions = new RoundtripActions(
-                W, state, Req, FigmaKind,
+                W, state, FigmaKind,
                 err => Dispatch(string.IsNullOrEmpty(err) ? EditorCmd.ClearError() : EditorCmd.ReportError(err)),
                 Reload,
                 leaves =>
@@ -706,7 +706,7 @@ namespace F2U
 
                     var capturedVersion = W.WorkspaceVersion;
                     var ticket = state.reloadQ.Next();
-                    var treeAns = await Kernel.Run("tree", Req(null), state.reloadQ, ticket);
+                    var treeAns = InProcess.InProcessKernel.GetTree(W);
                     if (BeforeValidationCommit != null) await BeforeValidationCommit();
                     if (!state.reloadQ.Current(ticket) || W.WorkspaceVersion != capturedVersion || revalidateDirty)
                     {
@@ -715,15 +715,14 @@ namespace F2U
                         continue;
                     }
 
-                    if (!treeAns.At("ok").Flag())
+                    if (!treeAns.ok)
                     {
-                        if (!treeAns.At("superseded").Flag())
-                            Dispatch(EditorCmd.ReportError(treeAns.At("error").Str() ?? "Failed to load tree"));
+                        Dispatch(EditorCmd.ReportError(treeAns.error ?? "Failed to load tree"));
                         break;
                     }
 
-                    treePane.SetPrefabConflicts(treeAns.At("conflicts").Arr());
-                    var loadedNodes = TreeNode.ReadAll(treeAns, foldState.ActiveDoc);
+                    treePane.SetPrefabConflicts(treeAns.conflicts);
+                    var loadedNodes = TreeNode.Finish(treeAns.nodes, foldState.ActiveDoc);
                     NativeUi.WarmTargetLabels(loadedNodes.Select(x => x.unity).Where(u => !string.IsNullOrEmpty(u)));
                     Dispatch(EditorCmd.LoadTree(loadedNodes));
 
@@ -734,7 +733,7 @@ namespace F2U
                     var restoreId = !string.IsNullOrEmpty(W.selectedNode) ? W.selectedNode : foldState.SelectedNodeId;
                     var sel = foldState.FindNode(restoreId);
                     if (sel != null && (refreshSelFields || refreshSelPreview))
-                        _ = HandleNodePicked(sel, jumpRight: false, showBusy: false, refreshPreview: refreshSelPreview, refreshSketch: false);
+                        HandleNodePicked(sel, jumpRight: false, showBusy: false, refreshPreview: refreshSelPreview, refreshSketch: false);
                 }
             }
             finally
@@ -796,7 +795,7 @@ namespace F2U
             if (removed > 0) W.Commit();
         }
 
-        internal async Task Reload(bool fresh = false)
+        internal Task Reload(bool fresh = false)
         {
             PruneMissingRecentDocs();
             revalidateDirty = false;
@@ -815,7 +814,7 @@ namespace F2U
                 lastInspectedTarget = null;
                 inspectorPane?.Clear();
                 previewPane?.ClearPreview();
-                return;
+                return Task.CompletedTask;
             }
 
             if (foldState.CurrentDoc != W.CurrentDoc)
@@ -834,19 +833,16 @@ namespace F2U
                 || foldState.FigmaKinds.Count == 0;
             if (needStatus)
             {
-                var status = await Kernel.Run("status", Req(fresh ? new Dictionary<string, object> { ["refresh"] = true } : null), state.reloadQ, ticket);
-                if (!wanted()) return;
-                if (!status.At("ok").Flag())
+                var status = InProcess.InProcessKernel.GetStatus(W, refresh: fresh);
+                if (!wanted()) return Task.CompletedTask;
+                if (!status.ok)
                 {
-                    if (!status.At("superseded").Flag())
-                        Dispatch(EditorCmd.ReportError(status.At("error").Str() ?? "Failed to load status"));
-                    return;
+                    Dispatch(EditorCmd.ReportError(status.error ?? "Failed to load status"));
+                    return Task.CompletedTask;
                 }
                 if (fresh) reloadFresh = false;
-                var rawDocs = status.At("docs").Arr();
-                var docList = rawDocs.ConvertAll(Doc.Read);
-                var doc = docList.Count > 0 ? docList[0] : null;
-                var statusFileKey = rawDocs.Count > 0 ? rawDocs[0].At("fileKey").Str() : null;
+                var doc = status.doc;
+                var statusFileKey = status.fileKey;
                 if (!string.IsNullOrEmpty(statusFileKey))
                 {
                     var prevWrite = RoundtripSettings.WriteTargetOf(W.CurrentDoc);
@@ -860,22 +856,20 @@ namespace F2U
                         RefreshTopBar();
                     }
                 }
-                var kinds = status.At("kinds").At("figma") as Dictionary<string, object> ?? new Dictionary<string, object>();
-                Dispatch(EditorCmd.LoadStatus(doc, kinds));
+                Dispatch(EditorCmd.LoadStatus(doc, status.kinds));
                 treePane.SetPages(doc);
             }
 
-            var treeAns = await Kernel.Run("tree", Req(null), state.reloadQ, ticket);
-            if (!wanted()) return;
-            if (!treeAns.At("ok").Flag())
+            var treeAns = InProcess.InProcessKernel.GetTree(W);
+            if (!wanted()) return Task.CompletedTask;
+            if (!treeAns.ok)
             {
-                if (!treeAns.At("superseded").Flag())
-                    Dispatch(EditorCmd.ReportError(treeAns.At("error").Str() ?? "Failed to load tree"));
-                return;
+                Dispatch(EditorCmd.ReportError(treeAns.error ?? "Failed to load tree"));
+                return Task.CompletedTask;
             }
 
-            treePane.SetPrefabConflicts(treeAns.At("conflicts").Arr());
-            var loadedNodes = TreeNode.ReadAll(treeAns, foldState.ActiveDoc);
+            treePane.SetPrefabConflicts(treeAns.conflicts);
+            var loadedNodes = TreeNode.Finish(treeAns.nodes, foldState.ActiveDoc);
             NativeUi.WarmTargetLabels(loadedNodes.Select(x => x.unity).Where(u => !string.IsNullOrEmpty(u)));
             Dispatch(EditorCmd.LoadTree(loadedNodes));
 
@@ -887,18 +881,19 @@ namespace F2U
             if (sel != null)
             {
                 treePane.SelectNode(sel.id, false);
-                await HandleNodePicked(sel, jumpRight: !foldState.UserBrowsingTarget);
+                HandleNodePicked(sel, jumpRight: !foldState.UserBrowsingTarget);
             }
             else
             {
                 propsPane.Clear();
                 previewPane.ClearPreview();
             }
+            return Task.CompletedTask;
         }
 
-        void OnNodeSelected(TreeNode n) => _ = HandleNodePicked(n, jumpRight: true);
+        void OnNodeSelected(TreeNode n) => HandleNodePicked(n, jumpRight: true);
 
-        async Task HandleNodePicked(TreeNode n, bool jumpRight, bool showBusy = true, bool refreshPreview = true, bool refreshSketch = true)
+        void HandleNodePicked(TreeNode n, bool jumpRight, bool showBusy = true, bool refreshPreview = true, bool refreshSketch = true)
         {
             var changed = n?.id != foldState.SelectedNodeId;
             var keepTarget = n == null && foldState.UserBrowsingTarget;
@@ -935,53 +930,46 @@ namespace F2U
             }
 
             Func<bool> wanted = () => state.fieldsQ.Current(ticket);
-            Dictionary<string, object> fieldsAns;
+            InProcess.FieldsResult fieldsAns;
             if (showBusy)
             {
                 if (changed && foldState.Nodes.Count > 1000)
                 {
-                    var source = await Kernel.Run("fields", Req(new Dictionary<string, object> {
-                        ["node"] = n.id, ["projection"] = "source"
-                    }), state.fieldsQ, ticket);
+                    var source = InProcess.InProcessKernel.GetFields(W, n.id, sourceOnly: true);
                     if (!wanted() || foldState.SelectedNodeId != n.id) return;
-                    if (source.At("ok").Flag())
+                    if (source.ok)
                     {
-                        propsPane.ShowFields(n, Field.ReadAll(source), source.At("components"), IsWritableRow);
-                        // Source properties are readable while Unity binding marks load.
-                        // Only the resolved reply below can enable edits for this layer.
+                        propsPane.ShowFields(n, source.fields, source.components, IsWritableRow);
                         propsPane.BeginLoading(n);
                     }
                 }
                 using (state.EnterBusy("Loading", BusyDomain.Fields))
-                    fieldsAns = await Kernel.Run("fields", Req(new Dictionary<string, object> { ["node"] = n.id }), state.fieldsQ, ticket);
+                    fieldsAns = InProcess.InProcessKernel.GetFields(W, n.id);
             }
             else
             {
-                fieldsAns = await Kernel.Run("fields", Req(new Dictionary<string, object> { ["node"] = n.id }), state.fieldsQ, ticket);
+                fieldsAns = InProcess.InProcessKernel.GetFields(W, n.id);
             }
             if (!wanted() || foldState.SelectedNodeId != n.id) return;
-            if (!fieldsAns.At("ok").Flag())
+            if (!fieldsAns.ok)
             {
-                if (!fieldsAns.At("superseded").Flag())
-                {
-                    var problem = fieldsAns.At("error").Str() ?? "Unable to read this layer";
-                    propsPane.ShowError(n);
-                    previewPane.ClearPreview();
-                    inspectorPane.ClearPager();
-                    Dispatch(EditorCmd.ReportError(problem));
-                }
+                var problem = fieldsAns.error ?? "Unable to read this layer";
+                propsPane.ShowError(n);
+                previewPane.ClearPreview();
+                inspectorPane.ClearPager();
+                Dispatch(EditorCmd.ReportError(problem));
                 return;
             }
 
-            var fields = Field.ReadAll(fieldsAns);
-            var compsInfo = fieldsAns.At("components");
-            var compUnity = compsInfo?.At("unity").Str();
+            var fields = fieldsAns.fields;
+            var compsInfo = fieldsAns.components;
+            var compUnity = compsInfo?.unity;
             NativeUi.WarmTargetLabels(fields.SelectMany(f => f.pairs).Select(p => p.Unity)
                 .Concat(fields.SelectMany(f => f.refs).SelectMany(r => r.rows).Select(rr => rr.Count >= 3 ? rr[2] as string : null))
                 .Concat(string.IsNullOrEmpty(compUnity) ? Array.Empty<string>() : new[] { compUnity }));
-            Land.InspectFields(fields, FigmaKind, fieldsAns.At("facts").Obj());
+            Land.InspectFields(fields, FigmaKind, fieldsAns.facts);
             var compTypes = ExtractComponentTypeAddrs(compsInfo);
-            var swapInfo = SwapInfo.Read(fieldsAns.At("swap")) ?? n.swap;
+            var swapInfo = fieldsAns.swap ?? n.swap;
 
             Dispatch(EditorCmd.LoadFields(n.id, fields, compsInfo, compTypes));
 
@@ -1140,7 +1128,7 @@ namespace F2U
         {
             if (!rightPaneVisible) return;
             IDisposable previewScope = null;
-            _ = previewPane.RenderAsync(n, go, Req, FigmaKind, isBusy =>
+            previewPane.Render(n, go, FigmaKind, isBusy =>
             {
                 if (isBusy) previewScope ??= state.EnterBusy(BusyDomain.Preview);
                 else { previewScope?.Dispose(); previewScope = null; }
@@ -1458,15 +1446,15 @@ namespace F2U
             if (!CanEditRules || n == null || string.IsNullOrEmpty(typeAddr)) return;
 
             List<object> match = null;
-            foreach (var r in foldState.ActiveComponentsInfo.At("rows").Arr())
-            {
-                var arr = r.Arr();
-                if (arr.Count >= 4 && string.Equals(arr[2] as string, typeAddr, StringComparison.Ordinal) && IsWritableRow(arr))
+            if (foldState.ActiveComponentsInfo != null)
+                foreach (var arr in foldState.ActiveComponentsInfo.rows)
                 {
-                    match = arr;
-                    break;
+                    if (arr.Count >= 4 && string.Equals(arr[2] as string, typeAddr, StringComparison.Ordinal) && IsWritableRow(arr))
+                    {
+                        match = arr;
+                        break;
+                    }
                 }
-            }
             if (match == null && n.names != null)
             {
                 for (var i = 0; i < n.names.Count; i++)
@@ -1644,14 +1632,6 @@ namespace F2U
 
         TreeNode SelectedNode() => foldState.SelectedNode;
 
-        Dictionary<string, object> Req(Dictionary<string, object> extra = null)
-        {
-            var request = Kernel.Request(W);
-            request["doc"] = 0.0;
-            if (extra != null) foreach (var kv in extra) request[kv.Key] = kv.Value;
-            return request;
-        }
-
         string FigmaKind(string path) => foldState.FigmaKindOf(path);
 
         bool IsOwnRule(TreeNode n, string key)
@@ -1662,16 +1642,13 @@ namespace F2U
 
         bool IsWritableRow(List<object> row) => W.IsWritableRow(row);
 
-        static List<string> ExtractComponentTypeAddrs(object comps)
+        static List<string> ExtractComponentTypeAddrs(CompInfo comps)
         {
             var outList = new List<string>();
             if (comps == null) return outList;
-            foreach (var r in comps.At("rows").Arr())
-            {
-                var arr = r.Arr();
+            foreach (var arr in comps.rows)
                 if (arr.Count >= 3 && arr[2] is string addr && addr.StartsWith("type:", StringComparison.Ordinal))
                     outList.Add(addr);
-            }
             return outList;
         }
 

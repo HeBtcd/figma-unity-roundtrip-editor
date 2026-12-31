@@ -17,7 +17,6 @@ namespace F2U
         const string WorkspaceSyncMarker = "$wsSync";
 
         static string CliKey => "Roundtrip.Cli:" + ProjectRoot;
-        static string AdapterKey => "Roundtrip.Adapter:" + ProjectRoot;
 
         static readonly object SessionLock = new object();
         static int nextReqId;
@@ -27,12 +26,19 @@ namespace F2U
         internal static readonly Dictionary<string, int> SidecarCalls = new Dictionary<string, int>(StringComparer.Ordinal);
         internal static int SidecarProcessStarts;
 
-        internal static void RecordInProcess(string command)
+        internal static void RecordInProcess(string command, long elapsedMs = -1)
         {
+            var id = Interlocked.Increment(ref nextReqId);
             lock (SessionLock)
             {
                 InProcessCalls.TryGetValue(command, out var c);
                 InProcessCalls[command] = c + 1;
+            }
+            if (elapsedMs >= 0)
+            {
+                Interlocked.Increment(ref monotonicEpoch);
+                Recent.Enqueue($"{command}#{id} inproc total={elapsedMs}ms");
+                while (Recent.Count > 40) Recent.Dequeue();
             }
         }
 
@@ -93,24 +99,6 @@ namespace F2U
         {
             get => EditorPrefs.GetString(NodeKey, "node");
             set => EditorPrefs.SetString(NodeKey, value);
-        }
-
-        public static string Adapter
-        {
-            get
-            {
-                var overridePath = EditorPrefs.GetString(AdapterKey, "");
-                if (!string.IsNullOrEmpty(overridePath)) return overridePath.Replace('\\', '/');
-                var envPath = Environment.GetEnvironmentVariable("F2U_ADAPTER");
-                if (!string.IsNullOrWhiteSpace(envPath)) return envPath.Trim().Replace('\\', '/');
-                var bundled = Path.GetFullPath(Path.Combine(PackageRoot(), "..", "node_modules", "figma-adapter", "translator", "translator.bundle.mjs")).Replace('\\', '/');
-                return File.Exists(bundled) ? bundled : null;
-            }
-            set
-            {
-                if (string.IsNullOrWhiteSpace(value)) EditorPrefs.DeleteKey(AdapterKey);
-                else EditorPrefs.SetString(AdapterKey, value.Trim().Replace('\\', '/'));
-            }
         }
 
         public static string ProjectRoot => Path.GetDirectoryName(UnityEngine.Application.dataPath).Replace('\\', '/');
@@ -174,8 +162,7 @@ namespace F2U
             var renderScript = Path.GetFullPath(Path.Combine(PackageRoot(), "..", "render", "figma-render.mjs")).Replace('\\', '/');
             if (!File.Exists(renderScript)) return Task.FromResult<Map>(null);
 
-            var cachedResolved = InProcess.DesignDocument.ResolvedCachePath(abs, WorkDirectory);
-            var inputJson = File.Exists(cachedResolved) ? cachedResolved : abs;
+            var inputJson = InProcess.DesignDocument.ResolveJsonPath(abs, WorkDirectory);
             if (!inputJson.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return Task.FromResult<Map>(null);
 
             var psi = new ProcessStartInfo
@@ -239,12 +226,6 @@ namespace F2U
             Map answer;
             switch (command)
             {
-                case "status":
-                case "tree":
-                case "fields":
-                case "preview":
-                    answer = InProcess.InProcessKernel.Handle(command, payload, Workspace.instance);
-                    break;
                 case "read-companions":
                 case "export-design":
                     answer = InProcess.InProcessExport.Handle(command, payload);

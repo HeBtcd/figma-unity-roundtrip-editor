@@ -77,6 +77,18 @@ namespace F2U
         }
     }
 
+    sealed class CompInfo
+    {
+        public string kind, key, unity;
+        public List<List<object>> rows = new List<List<object>>();
+    }
+
+    sealed class PrefabConflict
+    {
+        public string key, label;
+        public List<string> targets = new List<string>();
+    }
+
     class SwapInfo
     {
         public string from, to, toAssetGuid;
@@ -379,6 +391,8 @@ namespace F2U
             }
             return all;
         }
+
+        public static List<TreeNode> Finish(List<TreeNode> nodes, Doc doc = null) => FinalizeTree(nodes, doc);
 
         public static List<TreeNode> ReadAll(object answer, Doc doc = null) =>
             answer is Dictionary<string, object> d && d.TryGetValue("$nodes", out var x) && x is List<TreeNode> ready

@@ -11,9 +11,12 @@ namespace F2U.InProcess
         const string TmpGuid = "f4688fdb7df04437aeb418b961361dc5";
         const string ImageGuid = "fe87c0e1cc204ed48ad3b37840f39efc";
 
+        static bool FlagAt(Map m, string k) => m != null && m.TryGetValue(k, out var v) && v is true;
+        static double NumAt(Map m, string k) => m != null && m.TryGetValue(k, out var v) && v is double d ? d : 0d;
+
         internal static Map Handle(string command, Map req)
         {
-            var guid = req.At("guid").Str();
+            var guid = DesignDocument.StrAt(req, "guid");
             var path = string.IsNullOrEmpty(guid) ? null : AssetDatabase.GUIDToAssetPath(guid);
             var prefab = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<GameObject>(path);
             if (prefab == null)
@@ -74,15 +77,15 @@ namespace F2U.InProcess
         static Map ReadCompanions(GameObject prefab, Map req)
         {
             var scripts = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (req.At("scripts") is System.Collections.IEnumerable scriptItems && !(req.At("scripts") is string))
+            if (req != null && req.TryGetValue("scripts", out var rawScripts) && rawScripts is System.Collections.IEnumerable scriptItems && !(rawScripts is string))
                 foreach (var item in scriptItems)
                 {
                     if (item is string s) scripts[s] = null;
-                    else if (item is Map m && m.At("script").Str() is string sg) scripts[sg] = m.At("reference").Str();
+                    else if (item is Map m && DesignDocument.StrAt(m, "script") is string sg) scripts[sg] = DesignDocument.StrAt(m, "reference");
                 }
 
             var inputs = new List<object>();
-            var omitWorld = req.At("omitWorldBranches").Flag();
+            var omitWorld = FlagAt(req, "omitWorldBranches");
             foreach (var (go, rect, nodeId, _) in WalkUi(prefab, omitWorld))
             {
                 foreach (var mb in go.GetComponents<MonoBehaviour>())
@@ -130,17 +133,17 @@ namespace F2U.InProcess
 
         static Map ExportDesign(GameObject prefab, string guid, Map req)
         {
-            var assetName = req.At("assetName").Str() ?? prefab.name;
-            var config = req.At("config").Obj();
-            var viewport = config?.At("viewport").Obj();
-            var vw = viewport?.At("x").Num() ?? 0d;
-            var vh = viewport?.At("y").Num() ?? 0d;
-            var figma = config?.At("figma").Obj();
-            var smallSize = figma?.At("smallSize").Str() ?? "reject";
-            var textChildren = figma?.At("textChildren").Str() ?? "reject";
-            var pageName = figma?.At("pageName").Str() ?? "Imported Design";
-            var omitWorld = req.At("omitWorldBranches").Flag();
-            var companionValues = req.At("companionValues").Obj();
+            var assetName = DesignDocument.StrAt(req, "assetName") ?? prefab.name;
+            var config = DesignDocument.ObjAt(req, "config");
+            var viewport = DesignDocument.ObjAt(config, "viewport");
+            var vw = NumAt(viewport, "x");
+            var vh = NumAt(viewport, "y");
+            var figma = DesignDocument.ObjAt(config, "figma");
+            var smallSize = DesignDocument.StrAt(figma, "smallSize") ?? "reject";
+            var textChildren = DesignDocument.StrAt(figma, "textChildren") ?? "reject";
+            var pageName = DesignDocument.StrAt(figma, "pageName") ?? "Imported Design";
+            var omitWorld = FlagAt(req, "omitWorldBranches");
+            var companionValues = DesignDocument.ObjAt(req, "companionValues");
 
             var visitedIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (_, _, nodeId, _) in WalkUi(prefab, omitWorld))
@@ -278,9 +281,11 @@ namespace F2U.InProcess
             var rootNode = BuildNode(prefab, prefab.transform as RectTransform, vw, vh, true);
             var doc = new Map
             {
+                ["schemaVersion"] = DesignDocument.CanonicalSchema,
                 ["name"] = assetName,
                 ["documentId"] = guid,
                 ["fileKey"] = guid,
+                ["_origin"] = new Map { ["kind"] = "unity", ["expanded"] = true, ["fileKey"] = guid },
                 ["document"] = new Map
                 {
                     ["id"] = "0:0",

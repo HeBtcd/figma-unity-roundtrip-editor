@@ -79,7 +79,7 @@ namespace F2U.InProcess
             var info = new FileInfo(abs);
             lock (DocCache)
             {
-                if (!refresh && DocCache.TryGetValue(abs, out var cached) &&
+                if (DocCache.TryGetValue(abs, out var cached) &&
                     info.Exists && cached.StampTicks == info.LastWriteTimeUtc.Ticks && cached.FileSize == info.Length)
                     return cached;
             }
@@ -293,10 +293,10 @@ namespace F2U.InProcess
             {
                 if (!ConstraintParents.Contains(parent.Type)) return false;
                 if (doc.TryGetPropSlice(child, "constraintsKnown", out var cks) && doc.ParseSlice(cks) is false) return false;
-                var constraints = doc.TryGetPropSlice(child, "constraints", out var cs) ? doc.ParseSlice(cs).Obj() : null;
-                var hMode = constraints?.At("horizontal").Str()
+                var constraints = doc.TryGetPropSlice(child, "constraints", out var cs) ? doc.ParseSlice(cs) as Map : null;
+                var hMode = DesignDocument.StrAt(constraints, "horizontal")
                     ?? (doc.TryGetPropSlice(child, "horizontalConstraint", out var hcs) ? doc.ParseSlice(hcs) as string : null);
-                var vMode = constraints?.At("vertical").Str()
+                var vMode = DesignDocument.StrAt(constraints, "vertical")
                     ?? (doc.TryGetPropSlice(child, "verticalConstraint", out var vcs) ? doc.ParseSlice(vcs) as string : null);
                 if (!TryConstraintAxis(hMode, m02, child.SizeX, parent.SizeX, false, out loX, out hiX) ||
                     !TryConstraintAxis(vMode, m12, child.SizeY, parent.SizeY, true, out loY, out hiY))
@@ -409,7 +409,7 @@ namespace F2U.InProcess
                 case "ref.component":
                     return entry.Component != null && refPairs.TryGetValue("asset:" + entry.Component, out var cg) ? RefObj(cg) : null;
                 case "font.name":
-                    if (raw is Map fm && LookupAssetRef(entry, $"font:{fm.At("family").Str() ?? ""}/{fm.At("style").Str() ?? ""}", refPairs) is string fg)
+                    if (raw is Map fm && LookupAssetRef(entry, $"font:{DesignDocument.StrAt(fm, "family") ?? ""}/{DesignDocument.StrAt(fm, "style") ?? ""}", refPairs) is string fg)
                         return RefObj(fg);
                     return null;
                 case "paints":
@@ -418,9 +418,9 @@ namespace F2U.InProcess
                         {
                             ["layers"] = ps.Select(p =>
                             {
-                                var pm = p.Obj();
-                                var hash = pm?.At("image").At("hash").Str() ?? pm?.At("imageHash").Str();
-                                if (pm?.At("type").Str() != "IMAGE" || string.IsNullOrEmpty(hash)) return p;
+                                var pm = p as Map;
+                                var hash = DesignDocument.PaintImageHash(p);
+                                if (DesignDocument.StrAt(pm, "type") != "IMAGE" || hash == null) return p;
                                 var copy = new Map(pm, StringComparer.Ordinal);
                                 copy["sprite"] = LookupAssetRef(entry, "image:" + hash, refPairs) is string imgRef ? RefObj(imgRef) : null;
                                 return copy;
@@ -438,9 +438,9 @@ namespace F2U.InProcess
 
         static List<object> BuildRuns(DesignDocument doc, DesignEntry entry)
         {
-            var td = doc.TryGetPropSlice(entry, "textData", out var sl) ? doc.ParseSlice(sl).Obj() : null;
-            var ids = td?.At("characterStyleIDs") as List<object>;
-            var table = td?.At("styleOverrideTable").Obj();
+            var td = doc.TryGetPropSlice(entry, "textData", out var sl) ? doc.ParseSlice(sl) as Map : null;
+            var ids = td != null && td.TryGetValue("characterStyleIDs", out var idsObj) ? idsObj as List<object> : null;
+            var table = DesignDocument.ObjAt(td, "styleOverrideTable");
             if (ids == null || ids.Count == 0 || table == null) return new List<object>();
             var runs = new List<object>();
             for (var i = 0; i < ids.Count; i++)
@@ -449,7 +449,10 @@ namespace F2U.InProcess
                 if (runs.Count > 0 && ((Map)runs[runs.Count - 1])["id"].ToString() == idKey)
                     ((Map)runs[runs.Count - 1])["end"] = (double)(i + 1);
                 else
-                    runs.Add(new Map { ["start"] = (double)i, ["end"] = (double)(i + 1), ["id"] = ids[i], ["style"] = table.At(idKey) });
+                {
+                    table.TryGetValue(idKey, out var styleObj);
+                    runs.Add(new Map { ["start"] = (double)i, ["end"] = (double)(i + 1), ["id"] = ids[i], ["style"] = styleObj });
+                }
             }
             return runs;
         }

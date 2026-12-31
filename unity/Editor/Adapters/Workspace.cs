@@ -822,7 +822,8 @@ namespace F2U
                 yield break;
             }
             var table = TableAt(RoundtripSettings.RecordsFile(CurrentDoc));
-            if (!(table.At("prefabBindings") is Dictionary<string, object> bindings))
+            var bindings = MasterRecords.AllBindings(table);
+            if (bindings.Count == 0)
             {
                 yield break;
             }
@@ -831,9 +832,9 @@ namespace F2U
             declared.UnionWith(DocumentTable.At("expandComponents").Arr().OfType<string>());
             foreach (var entry in bindings)
             {
-                var set = table.At("prefabSets").At(entry.Key).Str();
+                var set = MasterRecords.SetOf(table, entry.Key);
                 if (declared.Contains(entry.Key) || (set != null && declared.Contains(set))) continue;
-                var rows = entry.Value.Arr();
+                var rows = entry.Value;
                 var root = rows.Select(row => row.Arr()).FirstOrDefault(row => WholeObjectRow(row) && row[0].Str() == entry.Key);
                 if (root != null && Apply.Resolve(root[2].Str()) is GameObject go && go.transform.parent == null)
                 {
@@ -865,11 +866,8 @@ namespace F2U
                 input.Tables.Add(rows.Select(r => ToArr(r.Arr())).ToList());
             }
             var document = string.IsNullOrEmpty(CurrentDoc) ? null : TableAt(RoundtripSettings.RecordsFile(CurrentDoc));
-            if (document.At("prefabSlots").Obj() is Dictionary<string, object> pSlots)
-            {
-                foreach (var kv in pSlots)
-                    input.PrefabSlots[kv.Key] = kv.Value.Arr().Select(x => x.Str()).Where(s => !string.IsNullOrEmpty(s)).ToList();
-            }
+            foreach (var kv in MasterRecords.AllSlots(document))
+                input.PrefabSlots[kv.Key] = kv.Value;
             foreach (var s in document.At("detachedNodes").Arr())
                 if (s is string ds && !string.IsNullOrEmpty(ds)) input.DetachedNodes.Add(ds);
             var seen = new HashSet<(string, string, string)>();

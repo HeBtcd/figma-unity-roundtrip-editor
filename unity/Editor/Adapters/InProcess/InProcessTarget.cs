@@ -15,12 +15,11 @@ namespace F2U.InProcess
         public CompChoice(string kind, string key, string unity, List<string[]> rows)
         { Kind = kind; Key = key; Unity = unity; Rows = rows; }
 
-        public Map ToMap()
+        public CompInfo ToCompInfo() => new CompInfo
         {
-            var m = new Map { ["kind"] = Kind, ["key"] = Key, ["rows"] = Rows.Select(r => (object)r.Cast<object>().ToList()).ToList() };
-            if (Unity != null) m["unity"] = Unity;
-            return m;
-        }
+            kind = Kind, key = Key, unity = Unity,
+            rows = Rows.Select(r => r.Cast<object>().ToList()).ToList(),
+        };
     }
 
     static class InProcessTarget
@@ -687,23 +686,30 @@ namespace F2U.InProcess
             };
         }
 
-        internal static Map HandlePreview(PlanInput input, string workDir, bool refresh, Map req)
+        internal static PreviewResult GetPreview(Workspace ws, string nodeId, bool refresh)
         {
-            if (input.Docs.Count == 0) return InProcessSession.Fail("No active document");
-            var doc = InProcessSource.LoadDoc(input.Docs[Math.Min(Math.Max(0, req.At("doc").Int()), input.Docs.Count - 1)], workDir, refresh);
-            var rCtx = InProcessSession.ParseRules(input);
-            var nodeId = req.At("node").Str();
-            if (nodeId == null || !doc.ById.TryGetValue(nodeId, out var top)) return InProcessSession.Fail($"node {nodeId} not found");
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                var input = ws != null ? ws.ReadPlanInput() : new PlanInput();
+                if (input.Docs.Count == 0) return new PreviewResult { ok = false, error = "No active document" };
+                var doc = InProcessSource.LoadDoc(input.Docs[0], Kernel.WorkDirectory, refresh);
+                var rCtx = InProcessSession.ParseRules(input);
+                if (nodeId == null || !doc.ById.TryGetValue(nodeId, out var top))
+                    return new PreviewResult { ok = false, error = $"node {nodeId} not found" };
 
-            var sid = top.Names[0].Key;
-            var paired = rCtx.ByKey.TryGetValue(sid, out var recRows) ? recRows.FirstOrDefault(r => r.Table == rCtx.RecordTable && r.Target.Family == "unity") : null;
-            if (paired != null) return new Map { ["ok"] = true, ["$preview"] = new PreviewAnswer { w = (float)top.SizeX, h = (float)top.SizeY, paired = paired.Target.Address } };
-            if (top.Names.Any(n => rCtx.ByKey.TryGetValue(n.Key, out var rs) && rs.Any(r => r.Table != rCtx.RecordTable && InProcessSession.WholeRow(r) && r.Target.IsNone)))
-                return new Map { ["ok"] = true, ["$preview"] = new PreviewAnswer { skipped = true } };
+                var sid = top.Names[0].Key;
+                var paired = rCtx.ByKey.TryGetValue(sid, out var recRows) ? recRows.FirstOrDefault(r => r.Table == rCtx.RecordTable && r.Target.Family == "unity") : null;
+                if (paired != null) return new PreviewResult { ok = true, preview = new PreviewAnswer { w = (float)top.SizeX, h = (float)top.SizeY, paired = paired.Target.Address } };
+                if (top.Names.Any(n => rCtx.ByKey.TryGetValue(n.Key, out var rs) && rs.Any(r => r.Table != rCtx.RecordTable && InProcessSession.WholeRow(r) && r.Target.IsNone)))
+                    return new PreviewResult { ok = true, preview = new PreviewAnswer { skipped = true } };
 
-            var plan = PlanAddCore(doc, rCtx, input, nodeId, Apply.Holder, null, null, null);
-            if (!plan.ok) return InProcessSession.Fail(plan.error);
-            return new Map { ["ok"] = true, ["$addPlan"] = plan, ["$preview"] = new PreviewAnswer { w = (float)top.SizeX, h = (float)top.SizeY, added = plan.added.Cast<object>().ToList() } };
+                var plan = PlanAddCore(doc, rCtx, input, nodeId, Apply.Holder, null, null, null);
+                if (!plan.ok) return new PreviewResult { ok = false, error = plan.error };
+                return new PreviewResult { ok = true, addPlan = plan, preview = new PreviewAnswer { w = (float)top.SizeX, h = (float)top.SizeY, added = plan.added.Cast<object>().ToList() } };
+            }
+            catch (Exception ex) { return new PreviewResult { ok = false, error = ex.Message }; }
+            finally { Kernel.RecordInProcess("preview", sw.ElapsedMilliseconds); }
         }
     }
 }

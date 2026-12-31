@@ -13,7 +13,6 @@ namespace F2U
     {
         readonly Workspace w;
         readonly EditorState state;
-        readonly Func<Dictionary<string, object>, Dictionary<string, object>> reqFactory;
         readonly Func<string, string> figmaKindOf;
         readonly Action<string> onError;
         readonly Func<bool, Task> reloadCallback;
@@ -82,7 +81,6 @@ namespace F2U
         public RoundtripActions(
             Workspace w,
             EditorState state,
-            Func<Dictionary<string, object>, Dictionary<string, object>> reqFactory,
             Func<string, string> figmaKindOf,
             Action<string> onError,
             Func<bool, Task> reloadCallback,
@@ -93,7 +91,6 @@ namespace F2U
             this.current = current;
             this.w = w;
             this.state = state;
-            this.reqFactory = reqFactory;
             this.figmaKindOf = figmaKindOf;
             this.onError = onError;
             this.reloadCallback = reloadCallback;
@@ -1270,21 +1267,10 @@ namespace F2U
                 if (automatic) Kernel.NotifyPathsInvalidated(new[] { path });
                 if (!string.IsNullOrEmpty(lastSyncIssue)) generationWarnings.Add(name + "\n" + lastSyncIssue);
                 var table = Workspace.TableOf(w.TextOf(recordsFile));
-                var generated = table.At("prefabBindings") as Dictionary<string, object> ?? new Dictionary<string, object>();
-                generated[componentRoot] = bindings;
+                MasterRecords.SetBindings(table, componentRoot, bindings);
                 if (automatic) RememberMasterStructure(table, componentRoot, plan, bindings);
-                table["prefabBindings"] = generated;
-                if (automatic && string.IsNullOrEmpty(lastSyncIssue) && !string.IsNullOrEmpty(plan.fingerprint))
-                    RememberMaster(table, componentRoot, plan.fingerprint);
-                else table.At("prefabFingerprints").Obj()?.Remove(componentRoot);
-                var sets = table.At("prefabSets").Obj();
-                if (!string.IsNullOrEmpty(setKey))
-                {
-                    sets ??= new Dictionary<string, object>();
-                    sets[componentRoot] = setKey;
-                    table["prefabSets"] = sets;
-                }
-                else sets?.Remove(componentRoot);
+                RememberMaster(table, componentRoot, automatic && string.IsNullOrEmpty(lastSyncIssue) ? plan.fingerprint : null);
+                MasterRecords.SetComponentSet(table, componentRoot, setKey);
                 w.Change("Figma Unity Roundtrip Bind Component", recordsFile, Workspace.PairsText(originalPairs, table));
             }
         }

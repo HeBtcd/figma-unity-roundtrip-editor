@@ -140,19 +140,19 @@ namespace F2U
         readonly Dictionary<string, string[]> prefabChoices = new Dictionary<string, string[]>();
         public event Action<TreeNode, DropdownMenu> PrefabMenu;
         public event Action<TreeNode, string, string[], Vector2> ChoosePrefab;
-        public void SetPrefabConflicts(IEnumerable<object> conflicts)
+        public void SetPrefabConflicts(IReadOnlyList<PrefabConflict> conflicts)
         {
             prefabChoices.Clear();
+            if (conflicts == null) return;
             foreach (var c in conflicts)
             {
-                var key = c.At("key").Str();
-                if (string.IsNullOrEmpty(key)) continue;
-                var ids = c.At("targets").Arr().Select(v => v.Str())
+                if (string.IsNullOrEmpty(c?.key)) continue;
+                var ids = c.targets
                     .Where(id => id != null && id.StartsWith("GlobalObjectId_V1-1-", StringComparison.Ordinal))
                     .Distinct().ToArray();
                 if (ids.Length > 1 && ids.All(id => Apply.Resolve(id) is GameObject go
                     && !go.transform.parent && PrefabUtility.IsPartOfPrefabAsset(go)))
-                    prefabChoices[key] = ids;
+                    prefabChoices[c.key] = ids;
             }
         }
         public string ConflictKey(TreeNode n) => prefabChoices.Count == 0 ? null : n?.names.Find(prefabChoices.ContainsKey);
@@ -1710,7 +1710,7 @@ namespace F2U
         string hoveredRowKey;
         TreeNode currentNode;
         IReadOnlyList<Field> currentFields;
-        object currentComponentsInfo;
+        CompInfo currentComponentsInfo;
         SwapInfo currentSwapInfo;
         Func<List<object>, bool> currentIsWritableRow;
 
@@ -1910,7 +1910,7 @@ namespace F2U
             if (index >= 0) listView.ScrollToItem(index);
         }
 
-        public void ShowFields(TreeNode node, IReadOnlyList<Field> fields, object componentsInfo,
+        public void ShowFields(TreeNode node, IReadOnlyList<Field> fields, CompInfo componentsInfo,
             Func<List<object>, bool> isWritableRow, SwapInfo swapInfo = null)
         {
             refreshingFields = false;
@@ -2082,9 +2082,9 @@ namespace F2U
             // 1. Components block
             if (currentComponentsInfo != null)
             {
-                var key = currentComponentsInfo.At("key").Str();
-                var kind = currentComponentsInfo.At("kind").Str();
-                var rows = currentComponentsInfo.At("rows").Arr().Select(r => r.Arr()).ToList();
+                var key = currentComponentsInfo.key;
+                var kind = currentComponentsInfo.kind;
+                var rows = currentComponentsInfo.rows;
                 if (kind == "none" || kind == "pass" || kind == "object")
                 {
                     displayRows.Add(new PropsRow
@@ -2092,7 +2092,7 @@ namespace F2U
                         kind = PropsRowKind.ComponentSummary,
                         compKey = key,
                         compKind = kind,
-                        compUnity = currentComponentsInfo.At("unity").Str(),
+                        compUnity = currentComponentsInfo.unity,
                         compRow = rows.Count > 0 ? rows[0] : null,
                     });
                 }

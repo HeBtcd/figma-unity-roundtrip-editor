@@ -131,7 +131,7 @@ namespace F2U
             }
             var label = NativeUi.SafeMenuText(subject ?? node.name);
             var expanded = W.TableAt(doc).At("expandComponents").Arr().Contains(key);
-            var rows = W.TableAt(RoundtripSettings.RecordsFile(W.CurrentDoc)).At("prefabBindings").At(key).Arr();
+            var rows = MasterRecords.BindingsOf(W.TableAt(RoundtripSettings.RecordsFile(W.CurrentDoc)), key);
             var gid = rows.Select(r => r.Arr()).FirstOrDefault(r => r.Count == 4 && r[0].Str() == key && r[1].Str() == "")?[2].Str();
             var current = string.IsNullOrEmpty(node.unity) ? null : Apply.Resolve(node.unity) as GameObject;
             if (current && !PrefabUtility.IsAnyPrefabInstanceRoot(current))

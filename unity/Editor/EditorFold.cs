@@ -49,7 +49,7 @@ namespace F2U
         public readonly string NodeId;
         public readonly bool JumpRight;
         public readonly IReadOnlyList<Field> Fields;
-        public readonly object ComponentsInfo;
+        public readonly CompInfo ComponentsInfo;
         public readonly IReadOnlyList<string> ComponentTypeAddrs;
         public readonly string FieldPath;
         public readonly IReadOnlyList<PagerEntry> PagerItems;
@@ -61,7 +61,7 @@ namespace F2U
 
         EditorCmd(EditorCmdKind kind, string docPath = null, Doc doc = null, Dictionary<string, object> figmaKinds = null,
             IReadOnlyList<TreeNode> nodes = null, string nodeId = null, bool jumpRight = false, IReadOnlyList<Field> fields = null,
-            object componentsInfo = null, IReadOnlyList<string> componentTypeAddrs = null, string fieldPath = null,
+            CompInfo componentsInfo = null, IReadOnlyList<string> componentTypeAddrs = null, string fieldPath = null,
             IReadOnlyList<PagerEntry> pagerItems = null, int pagerIndex = 0, string targetKey = null,
             string hostAssetPath = null, IReadOnlyDictionary<string, LeafFault> keyStates = null, string error = null)
         {
@@ -77,7 +77,7 @@ namespace F2U
         public static EditorCmd LoadStatus(Doc doc, Dictionary<string, object> figmaKinds) => new EditorCmd(EditorCmdKind.StatusLoaded, doc: doc, figmaKinds: figmaKinds);
         public static EditorCmd LoadTree(IReadOnlyList<TreeNode> nodes) => new EditorCmd(EditorCmdKind.TreeLoaded, nodes: nodes);
         public static EditorCmd SelectNode(string nodeId, bool jumpRight) => new EditorCmd(EditorCmdKind.NodeSelected, nodeId: nodeId, jumpRight: jumpRight);
-        public static EditorCmd LoadFields(string nodeId, IReadOnlyList<Field> fields, object componentsInfo, IReadOnlyList<string> componentTypeAddrs) =>
+        public static EditorCmd LoadFields(string nodeId, IReadOnlyList<Field> fields, CompInfo componentsInfo, IReadOnlyList<string> componentTypeAddrs) =>
             new EditorCmd(EditorCmdKind.FieldsLoaded, nodeId: nodeId, fields: fields, componentsInfo: componentsInfo, componentTypeAddrs: componentTypeAddrs);
         public static EditorCmd SelectField(string nodeId, string fieldPath, IReadOnlyList<PagerEntry> pagerItems) =>
             new EditorCmd(EditorCmdKind.FieldSelected, nodeId: nodeId, fieldPath: fieldPath, pagerItems: pagerItems);
@@ -100,7 +100,7 @@ namespace F2U
         public string SelectedNodeId { get; internal set; }
         public string SelectedFieldPath { get; internal set; }
         public IReadOnlyList<Field> ActiveFields { get; internal set; }
-        public object ActiveComponentsInfo { get; internal set; }
+        public CompInfo ActiveComponentsInfo { get; internal set; }
         public IReadOnlyList<string> ActiveComponentTypeAddrs { get; internal set; }
         public IReadOnlyList<PagerEntry> PagerItems { get; internal set; }
         public int PagerIndex { get; internal set; }
@@ -230,7 +230,7 @@ namespace F2U
                     var sel = s.SelectedNode;
                     if (!s.UserBrowsingTarget && (sel == null || sel.unity == null))
                     {
-                        var compUnity = n.ActiveComponentsInfo.At("unity").Str();
+                        var compUnity = n.ActiveComponentsInfo?.unity;
                         n.ActiveTargetKey = n.ActiveComponentTypeAddrs.Count > 0
                             ? (n.ActiveComponentTypeAddrs.FirstOrDefault(t => t != "type:224") ?? n.ActiveComponentTypeAddrs[0])
                             : (!string.IsNullOrEmpty(compUnity) ? compUnity : null);

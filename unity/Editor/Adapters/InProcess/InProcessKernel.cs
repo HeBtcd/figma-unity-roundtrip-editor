@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Map = System.Collections.Generic.Dictionary<string, object>;
 
 namespace F2U.InProcess
 {
@@ -13,7 +12,17 @@ namespace F2U.InProcess
         internal static void ClearCaches() => InProcessSession.ClearCaches();
         internal static void Invalidate(IEnumerable<string> paths) => InProcessSession.Invalidate(paths);
 
-        public static Map Handle(string command, Map req, Workspace ws) => InProcessSession.Handle(command, req, ws);
+        internal static StatusResult GetStatus(Workspace ws, bool refresh = false) =>
+            InProcessSession.GetStatus(ws, refresh);
+
+        internal static TreeResult GetTree(Workspace ws, bool refresh = false, bool includeInternal = false) =>
+            InProcessSession.GetTree(ws, refresh, includeInternal);
+
+        internal static FieldsResult GetFields(Workspace ws, string nodeId, bool sourceOnly = false, bool refresh = false) =>
+            InProcessSession.GetFields(ws, nodeId, sourceOnly, refresh);
+
+        internal static PreviewResult GetPreview(Workspace ws, string nodeId, bool refresh = false) =>
+            InProcessTarget.GetPreview(ws, nodeId, refresh);
 
         internal static List<(string Key, List<string> Types)> ComponentRules(
             Workspace ws, IEnumerable<(string NodeId, string Key)> selection) =>

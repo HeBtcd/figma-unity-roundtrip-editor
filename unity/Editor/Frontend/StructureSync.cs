@@ -9,6 +9,156 @@ using UnityEngine;
 
 namespace F2U
 {
+    internal static class MasterRecords
+    {
+        public const string Key = "masters";
+        public static readonly string[] LegacyKeys = { "prefabBindings", "prefabSets", "prefabSlots", "prefabFingerprints", "prefabStructures" };
+
+        static Dictionary<string, object> Canonical(Dictionary<string, object> table) =>
+            table.At(Key).Obj();
+
+        static Dictionary<string, object> EntryOrNull(Dictionary<string, object> table, string key) =>
+            Canonical(table)?.At(key).Obj();
+
+        public static Dictionary<string, List<object>> AllBindings(Dictionary<string, object> table)
+        {
+            var result = new Dictionary<string, List<object>>(StringComparer.Ordinal);
+            if (table == null) return result;
+            if (table.At("prefabBindings").Obj() is { } legacy)
+                foreach (var kv in legacy) result[kv.Key] = kv.Value.Arr();
+            if (Canonical(table) is { } masters)
+                foreach (var kv in masters)
+                    if (kv.Value.Obj() is { } e && e.TryGetValue("bindings", out var b))
+                        result[kv.Key] = b.Arr();
+            return result;
+        }
+
+        public static List<object> BindingsOf(Dictionary<string, object> table, string key)
+        {
+            var e = EntryOrNull(table, key);
+            if (e != null && e.TryGetValue("bindings", out var b)) return b.Arr();
+            return table.At("prefabBindings").At(key).Arr();
+        }
+
+        public static string SetOf(Dictionary<string, object> table, string key)
+        {
+            var e = EntryOrNull(table, key);
+            if (e != null && e.TryGetValue("set", out var s)) return s.Str();
+            return table.At("prefabSets").At(key).Str();
+        }
+
+        public static List<string> SlotsOf(Dictionary<string, object> table, string key)
+        {
+            var e = EntryOrNull(table, key);
+            var raw = e != null && e.TryGetValue("slots", out var s) ? s : table.At("prefabSlots").At(key);
+            return raw is List<object> ls ? ls.Select(x => x.Str()).Where(x => !string.IsNullOrEmpty(x)).ToList() : null;
+        }
+
+        public static Dictionary<string, List<string>> AllSlots(Dictionary<string, object> table)
+        {
+            var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            if (table == null) return result;
+            if (table.At("prefabSlots").Obj() is { } legacy)
+                foreach (var kv in legacy)
+                    result[kv.Key] = kv.Value.Arr().Select(x => x.Str()).Where(s => !string.IsNullOrEmpty(s)).ToList();
+            if (Canonical(table) is { } masters)
+                foreach (var kv in masters)
+                    if (kv.Value.Obj() is { } e && e.TryGetValue("slots", out var s))
+                        result[kv.Key] = s.Arr().Select(x => x.Str()).Where(x => !string.IsNullOrEmpty(x)).ToList();
+            return result;
+        }
+
+        public static string FingerprintOf(Dictionary<string, object> table, string key)
+        {
+            var e = EntryOrNull(table, key);
+            if (e != null && e.TryGetValue("fingerprint", out var f)) return f.Str();
+            return table.At("prefabFingerprints").At(key).Str();
+        }
+
+        public static Dictionary<string, string> AllFingerprints(Dictionary<string, object> table)
+        {
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (table == null) return result;
+            if (table.At("prefabFingerprints").Obj() is { } legacy)
+                foreach (var kv in legacy)
+                    if (kv.Value.Str() is { } s) result[kv.Key] = s;
+            if (Canonical(table) is { } masters)
+                foreach (var kv in masters)
+                    if (kv.Value.Obj() is { } e && e.TryGetValue("fingerprint", out var f) && f.Str() is { } s)
+                        result[kv.Key] = s;
+            return result;
+        }
+
+        public static object StructureOf(Dictionary<string, object> table, string key)
+        {
+            var e = EntryOrNull(table, key);
+            if (e != null && e.TryGetValue("structure", out var s)) return s;
+            return table.At("prefabStructures").At(key);
+        }
+
+        public static Dictionary<string, object> EnsureCanonical(Dictionary<string, object> table)
+        {
+            var masters = Canonical(table) ?? new Dictionary<string, object>(StringComparer.Ordinal);
+            Dictionary<string, object> GetOrCreate(string k)
+            {
+                if (masters.TryGetValue(k, out var existing) && existing is Dictionary<string, object> d) return d;
+                var created = new Dictionary<string, object>(StringComparer.Ordinal);
+                masters[k] = created;
+                return created;
+            }
+            void Migrate(string legacyKey, string field)
+            {
+                if (table.At(legacyKey).Obj() is not { } leg) return;
+                foreach (var kv in leg)
+                {
+                    var e = GetOrCreate(kv.Key);
+                    if (!e.ContainsKey(field)) e[field] = kv.Value;
+                }
+                table.Remove(legacyKey);
+            }
+            Migrate("prefabBindings", "bindings");
+            Migrate("prefabSets", "set");
+            Migrate("prefabSlots", "slots");
+            Migrate("prefabFingerprints", "fingerprint");
+            Migrate("prefabStructures", "structure");
+            if (masters.Count > 0) table[Key] = masters;
+            else table.Remove(Key);
+            return masters;
+        }
+
+        public static Dictionary<string, object> MutableEntry(Dictionary<string, object> table, string key)
+        {
+            var masters = EnsureCanonical(table);
+            table[Key] = masters;
+            if (!masters.TryGetValue(key, out var raw) || raw is not Dictionary<string, object> entry)
+            {
+                entry = new Dictionary<string, object>(StringComparer.Ordinal);
+                masters[key] = entry;
+            }
+            return entry;
+        }
+
+        public static void SetBindings(Dictionary<string, object> table, string key, List<object> bindings) =>
+            MutableEntry(table, key)["bindings"] = bindings;
+
+        public static void SetStructure(Dictionary<string, object> table, string key, Dictionary<string, object> structure) =>
+            MutableEntry(table, key)["structure"] = structure;
+
+        public static void SetFingerprint(Dictionary<string, object> table, string key, string fingerprint)
+        {
+            var entry = MutableEntry(table, key);
+            if (!string.IsNullOrEmpty(fingerprint)) entry["fingerprint"] = fingerprint;
+            else entry.Remove("fingerprint");
+        }
+
+        public static void SetComponentSet(Dictionary<string, object> table, string key, string setKey)
+        {
+            var entry = MutableEntry(table, key);
+            if (!string.IsNullOrEmpty(setKey)) entry["set"] = setKey;
+            else entry.Remove("set");
+        }
+    }
+
     sealed partial class RoundtripActions
     {
         internal sealed class StructureConflict : InvalidOperationException
@@ -186,19 +336,13 @@ namespace F2U
 
         static void RememberMasterStructure(Dictionary<string, object> table, string key, AddPlan plan, List<object> bindings)
         {
-            var structures = table.At("prefabStructures").Obj() ?? new Dictionary<string, object>(StringComparer.Ordinal);
             var ids = MasterIds(bindings);
             var saved = MasterParts(plan).ToDictionary(p => p.unity, p => ids[p.bindingKey], StringComparer.Ordinal);
-            structures[key] = StructureToMap(MasterStructure(key, plan), id => saved[id]);
-            table["prefabStructures"] = structures;
+            MasterRecords.SetStructure(table, key, StructureToMap(MasterStructure(key, plan), id => saved[id]));
         }
 
-        static void RememberMaster(Dictionary<string, object> table, string key, string fingerprint)
-        {
-            var saved = table.At("prefabFingerprints").Obj() ?? new Dictionary<string, object>(StringComparer.Ordinal);
-            saved[key] = fingerprint;
-            table["prefabFingerprints"] = saved;
-        }
+        static void RememberMaster(Dictionary<string, object> table, string key, string fingerprint) =>
+            MasterRecords.SetFingerprint(table, key, fingerprint);
 
         static StructurePlan LegacyMaster(string key, Dictionary<string, string> ids, Dictionary<string, GameObject> known)
         {
@@ -220,7 +364,7 @@ namespace F2U
         AddPlan PlanMasterStructure(string file, string key, string gid, string path, List<string> types, string fingerprint)
         {
             var table = Workspace.TableOf(w.TextOf(file));
-            var slots = table.At("prefabSlots").At(key) is List<object> ls ? ls.Select(x => x.Str()).Where(s => !string.IsNullOrEmpty(s)).ToList() : null;
+            var slots = MasterRecords.SlotsOf(table, key);
             var plan = InProcess.InProcessKernel.PlanAdd(w, null, Apply.Holder, refresh: false,
                 componentRoot: key, refreshMaster: gid, planMaster: true, additiveTypes: types, componentSlots: slots);
             if (!plan.ok || plan.fingerprint != fingerprint)
@@ -248,13 +392,13 @@ namespace F2U
         {
             var table = Workspace.TableOf(w.TextOf(file));
             var desired = MasterStructure(key, plan);
-            var bindings = table.At("prefabBindings").At(key).Arr();
+            var bindings = MasterRecords.BindingsOf(table, key);
             var oldIds = MasterIds(bindings);
             using var draft = new PrefabDraft(path);
             var asset = draft.Asset;
             if (Apply.Gid(asset) != gid) throw new InvalidOperationException("Master root changed for " + key);
             var known = draft.Members();
-            var old = table.At("prefabStructures").At(key) is object rawOld
+            var old = MasterRecords.StructureOf(table, key) is object rawOld
                 ? RecordToStructure(rawOld)
                 : LegacyMaster(key, oldIds, known);
             if (old.unity != gid || old.added.Any(e => !oldIds.TryGetValue(e.key, out var id) || id != e.unity))
@@ -269,8 +413,8 @@ namespace F2U
                 {
                     var removed = new HashSet<GameObject>(asset.GetComponentsInChildren<Transform>(true)
                         .Select(t => t.gameObject).Where(go => deleted.Contains(Apply.Gid(go))));
-                    var paths = Workspace.RowsOf(table).Concat(table.At("prefabBindings").Obj().Values
-                        .SelectMany(group => group.Arr().Select(row => row.Arr())))
+                    var paths = Workspace.RowsOf(table).Concat(MasterRecords.AllBindings(table).Values
+                        .SelectMany(group => group.Select(row => row.Arr())))
                         .Where(r => IsRow(r) && Whole(r)).Select(r => PrefabDraft.AssetPathOf(r[2].Str()))
                         .Where(p => p != null && p != path && p.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
                         .Distinct().Where(p => AssetDatabase.GetDependencies(p, true).Contains(path));
@@ -291,7 +435,7 @@ namespace F2U
                 next.Add(new List<object> { bindingKey, "", id, "" });
             }
             next.AddRange(bindings.Where(r => !Whole(r.Arr())));
-            table.At("prefabBindings").Obj()[key] = next;
+            MasterRecords.SetBindings(table, key, next);
             RememberMasterStructure(table, key, plan, next);
             var written = w.WrittenOverridesAt(file);
             draft.Prune(written);
@@ -303,7 +447,6 @@ namespace F2U
         async Task<bool> SyncMasters(InProcess.StructurePlanResult plan, string file, int group, List<string> types, Action<string> status)
         {
             var table = Workspace.TableOf(w.TextOf(file));
-            var saved = table.At("prefabFingerprints");
             var completed = new Dictionary<string, string>(StringComparer.Ordinal);
             var issues = new List<string>();
             var writes = 0;
@@ -313,8 +456,8 @@ namespace F2U
             {
                 var key = plan.masters[i].key;
                 var fingerprint = plan.masters[i].fingerprint;
-                if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(fingerprint) || saved.At(key).Str() == fingerprint) continue;
-                var root = table.At("prefabBindings").At(key).Arr().Select(r => r.Arr())
+                if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(fingerprint) || MasterRecords.FingerprintOf(table, key) == fingerprint) continue;
+                var root = MasterRecords.BindingsOf(table, key).Select(r => r.Arr())
                     .FirstOrDefault(r => IsRow(r) && Whole(r) && r[0].Str() == key);
                 if (root == null || w.PrefabRule("prefabComponents", key) != null) continue;
                 var gid = root[2].Str();
@@ -335,7 +478,7 @@ namespace F2U
                 status?.Invoke($"Syncing components ({i + 1}/{plans.Count})");
                 var current = i == 0 ? firstPlan : PlanMasterStructure(file, key, gid, path, types, fingerprint);
                 if (RefreshMasterStructure(file, key, gid, path, current)) writes++;
-                var slots = table.At("prefabSlots").At(key) is List<object> ls ? ls.Select(x => x.Str()).Where(s => !string.IsNullOrEmpty(s)).ToList() : null;
+                var slots = MasterRecords.SlotsOf(table, key);
                 await Sync(group, componentRoot: key, componentPath: path, refreshMaster: gid,
                     componentSlots: slots, additiveTypes: types);
                 writes += lastWrites;
@@ -358,14 +501,14 @@ namespace F2U
             if (string.IsNullOrEmpty(w.CurrentDoc) || !w.Tables().Any(RoundtripSettings.IsBuiltinDefault)) return false;
             var file = RoundtripSettings.RecordsFile(w.CurrentDoc);
             var table = Workspace.TableOf(w.TextOf(file));
-            if ((table.At("prefabBindings").Obj()?.Count ?? 0) == 0) return false;
+            if (MasterRecords.AllBindings(table).Count == 0) return false;
             var previousRaw = table.At("prefabOverrides").Obj() ?? new Dictionary<string, object>(StringComparer.Ordinal);
             var previous = previousRaw.ToDictionary(kv => kv.Key, kv => RecordToStructure(kv.Value), StringComparer.Ordinal);
             var types = AdditiveInputTypes();
 
             InProcess.StructurePlanResult Plan(bool mastersOnly = false)
             {
-                var fps = table.At("prefabFingerprints").Obj()?.ToDictionary(kv => kv.Key, kv => kv.Value.Str(), StringComparer.Ordinal);
+                var fps = MasterRecords.AllFingerprints(table);
                 var result = InProcess.InProcessKernel.PlanStructures(w, previous.Keys.ToList(), mastersOnly, fps, types);
                 if (!result.ok) throw new InvalidOperationException(result.error ?? "Missing structural prefab plan");
                 return result;

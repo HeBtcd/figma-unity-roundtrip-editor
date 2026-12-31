@@ -866,14 +866,6 @@ namespace F2U
             if (!inherited || addedHandler) ConfigureGeneratedInput(go, !inherited, optionalGraphic);
         }
 
-        public static void Add(Dictionary<string, object> answer, string into, Transform holder,
-            out List<GameObject> made, out Dictionary<string, GameObject> created, out string problem,
-            Dictionary<string, GameObject> bound = null, System.Action<GameObject> createdRoot = null)
-        {
-            var plan = answer != null && answer.TryGetValue("$addPlan", out var ready) ? ready as AddPlan : null;
-            Add(plan, into, holder, out made, out created, out problem, bound, createdRoot);
-        }
-
         internal static void Add(AddPlan plan, string into, Transform holder,
             out List<GameObject> made, out Dictionary<string, GameObject> created, out string problem,
             Dictionary<string, GameObject> bound = null, System.Action<GameObject> createdRoot = null)
