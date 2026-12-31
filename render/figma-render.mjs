@@ -387,11 +387,16 @@ export function renderDocument(docJson, nodeId = null) {
     if (n.mask === true || n.isMask === true) un.push({ feature: 'mask', detail: `${n.id} masks lower siblings` });
     if (n.componentId !== undefined) entry.componentId = n.componentId;
     if (n.sourceId !== undefined) entry.instanceMember = n.sourceId;
-    if (n.stackMode !== undefined) {
+    const layoutMode = n.layoutMode ?? n.stackMode;
+    if (layoutMode !== undefined && layoutMode !== 'NONE') {
+      const sizeMode = v => (v === 'AUTO' ? 'RESIZE_TO_FIT_WITH_IMPLICIT_SIZE' : v);
       entry.layout = {
-        stackMode: n.stackMode, stackSpacing: num(n.stackSpacing),
-        alignPrimary: n.stackPrimaryAlignItems ?? null, alignCounter: n.stackCounterAlignItems ?? null,
-        sizingPrimary: n.stackPrimarySizing ?? null, sizingCounter: n.stackCounterSizing ?? null,
+        stackMode: layoutMode,
+        stackSpacing: num(n.itemSpacing ?? n.stackSpacing),
+        alignPrimary: n.primaryAxisAlignItems ?? n.stackPrimaryAlignItems ?? null,
+        alignCounter: n.counterAxisAlignItems ?? n.stackCounterAlignItems ?? null,
+        sizingPrimary: n.stackPrimarySizing ?? sizeMode(n.primaryAxisSizingMode) ?? null,
+        sizingCounter: n.stackCounterSizing ?? sizeMode(n.counterAxisSizingMode) ?? null,
       };
     }
     const fx = effectsOf(n);

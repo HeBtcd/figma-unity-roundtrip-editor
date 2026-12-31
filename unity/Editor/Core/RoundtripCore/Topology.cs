@@ -148,6 +148,27 @@ namespace RoundtripCore
             { Table = t; Attr = a; Target = tg; TAttr = ta; IsConst = c; ConstVal = cv; }
         }
 
+        readonly struct WrittenKey : IEquatable<WrittenKey>
+        {
+            public readonly string Source, Target, Attr;
+            public WrittenKey(string s, string t, string a) { Source = s; Target = t; Attr = a; }
+            public bool Equals(WrittenKey o) => string.Equals(Source, o.Source, StringComparison.Ordinal) &&
+                string.Equals(Target, o.Target, StringComparison.Ordinal) && string.Equals(Attr, o.Attr, StringComparison.Ordinal);
+            public override bool Equals(object? obj) => obj is WrittenKey k && Equals(k);
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    var h = Source != null ? StringComparer.Ordinal.GetHashCode(Source) : 0;
+                    h = (h * 397) ^ (Target != null ? StringComparer.Ordinal.GetHashCode(Target) : 0);
+                    return (h * 397) ^ (Attr != null ? StringComparer.Ordinal.GetHashCode(Attr) : 0);
+                }
+            }
+        }
+
+        static readonly List<string> EmptyIds = new List<string>(0);
+        static readonly List<RuleMatch> EmptyMatches = new List<RuleMatch>(0);
+
         sealed class PairState { public string? Paired, Via; public bool Held, Excluded, Passed, Free, Absorbed; }
         sealed class RuleMatch
         {
@@ -236,14 +257,16 @@ namespace RoundtripCore
                     }
                     wait.Members[n.Id] = idx;
                 }
+                var released = new List<int>();
                 while (ready.Count > 0)
                 {
                     var id = ids[ready.Pop()];
                     result.Add(id);
                     if (!uses.TryGetValue(id, out var dependents)) continue;
-                    var released = new List<int>();
-                    foreach (var w in dependents)
+                    released.Clear();
+                    for (var di = 0; di < dependents.Count; di++)
                     {
+                        var w = dependents[di];
                         w.Deps.Remove(id);
                         if (w.Deps.Count == 0) { released.AddRange(w.Members.Values); w.Members.Clear(); }
                         else if (w.Shared && w.Deps.Count == 1)
@@ -253,7 +276,7 @@ namespace RoundtripCore
                         }
                     }
                     if (released.Count > 1) released.Sort();
-                    foreach (var i in released) ready.Push(i);
+                    for (var ri = 0; ri < released.Count; ri++) ready.Push(released[ri]);
                 }
                 return result;
             }
@@ -268,14 +291,25 @@ namespace RoundtripCore
             }
             if (!siblingsToo) return core;
             var fams = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            var mem = new List<string>();
             foreach (var p in nodes.Values)
             {
                 if (p.Kids.Count < 2) continue;
-                var mem = p.Kids.Where(k => nodes[k].From != null || nodes[k].Proto != null).ToList();
+                mem.Clear();
+                for (var ki = 0; ki < p.Kids.Count; ki++)
+                {
+                    var k = p.Kids[ki];
+                    if (nodes[k].From != null || nodes[k].Proto != null) mem.Add(k);
+                }
                 if (mem.Count < 2) continue;
                 var deps = new HashSet<string>(StringComparer.Ordinal) { p.Id };
-                foreach (var m in mem) { if (nodes[m].From is string fr) deps.Add(fr); if (nodes[m].Proto is string pr) deps.Add(pr); }
-                foreach (var m in mem) fams[m] = deps;
+                for (var mi = 0; mi < mem.Count; mi++)
+                {
+                    var m = nodes[mem[mi]];
+                    if (m.From is string fr) deps.Add(fr);
+                    if (m.Proto is string pr) deps.Add(pr);
+                }
+                for (var mi = 0; mi < mem.Count; mi++) fams[mem[mi]] = deps;
             }
             if (fams.Count == 0) return core;
             var res = Order(fams);
@@ -367,7 +401,12 @@ namespace RoundtripCore
             var claims = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             foreach (var (tgt, path) in ownership.Claims) { if (!claims.TryGetValue(tgt, out var l)) claims[tgt] = l = new List<string>(); l.Add(path); }
             bool Claimed(string tgt, string path) => claims.TryGetValue(tgt, out var l) && l.Any(p => WriteClaims.Overlaps(p, path));
-            var written = new HashSet<string>(ownership.Written.Select(w => CanonicalJson.Stringify(StrArr(new[] { w.Source, w.Target, w.Attr }))), StringComparer.Ordinal);
+            var written = new HashSet<WrittenKey>();
+            for (var wi = 0; wi < ownership.Written.Count; wi++)
+            {
+                var w = ownership.Written[wi];
+                written.Add(new WrittenKey(w.Source, w.Target, w.Attr));
+            }
 
             var stepsMemo = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
             Dictionary<string, int> StepsOf(string t)
@@ -401,35 +440,62 @@ namespace RoundtripCore
                     }
                     cache[root] = index;
                 }
-                if (!index.TryGetValue(master, out var hit)) return new List<string>();
-                hit.Ids.Sort(StringComparer.Ordinal);
+                if (!index.TryGetValue(master, out var hit)) return EmptyIds;
+                if (hit.Ids.Count > 1) hit.Ids.Sort(StringComparer.Ordinal);
                 return hit.Ids;
             }
             bool Within(string target, string root) { for (var t = target; t != null && tNodes.TryGetValue(t, out var tn); t = tn.Parent) if (t == root) return true; return false; }
             bool IsMember(string t) => tNodes.TryGetValue(t, out var n) && n.From != null && n.Parent != null && tNodes.TryGetValue(n.Parent, out var p) && p.From != null && tNodes.TryGetValue(n.From, out var fn) && fn.Parent != null && Within(fn.Parent, p.From);
 
-            List<RuleMatch> Matches(SNode s, Dictionary<string, List<RuleEntry>> map, bool direct = false)
+            var matchScratch = new List<RuleMatch>(8);
+            void FillMatches(SNode s, Dictionary<string, List<RuleEntry>> map, List<RuleMatch> dst, bool direct = false)
             {
-                var res = new List<RuleMatch>();
-                if (map.Count == 0) return res;
+                dst.Clear();
+                if (map.Count == 0) return;
                 for (var i = 0; i < s.Names.Count; i++)
                 {
                     var nm = s.Names[i];
                     if (!map.TryGetValue(nm.Key, out var rows)) continue;
-                    foreach (var row in rows) if (!direct || row.Target.StartsWith("=", StringComparison.Ordinal)) res.Add(new RuleMatch(nm.Key, row, new SlotRank(i, row.Table), nm.Reach, nm.Role));
+                    for (var ri = 0; ri < rows.Count; ri++)
+                    {
+                        var row = rows[ri];
+                        if (!direct || row.Target.StartsWith("=", StringComparison.Ordinal))
+                            dst.Add(new RuleMatch(nm.Key, row, new SlotRank(i, row.Table), nm.Reach, nm.Role));
+                    }
                 }
+            }
+            List<RuleMatch> Matches(SNode s, Dictionary<string, List<RuleEntry>> map, bool direct = false)
+            {
+                if (map.Count == 0) return EmptyMatches;
+                var res = new List<RuleMatch>();
+                FillMatches(s, map, res, direct);
                 return res;
             }
             List<string> BestTargets(List<RuleMatch> live)
             {
-                if (live.Count == 0) return new List<string>();
-                var best = live.Aggregate(live[0].Rank, (b, m) => m.Rank < b ? m.Rank : b);
-                return live.Where(m => m.Rank.Equals(best)).Select(m => m.Row.Target).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                if (live.Count == 0) return EmptyIds;
+                if (live.Count == 1) return new List<string>(1) { live[0].Row.Target };
+                var best = live[0].Rank;
+                for (var i = 1; i < live.Count; i++) if (live[i].Rank < best) best = live[i].Rank;
+                var res = new List<string>();
+                for (var i = 0; i < live.Count; i++)
+                {
+                    if (!live[i].Rank.Equals(best)) continue;
+                    var t = live[i].Row.Target;
+                    if (!res.Contains(t)) res.Add(t);
+                }
+                if (res.Count > 1) res.Sort(StringComparer.Ordinal);
+                return res;
             }
             void SuppressGen(string id, List<RuleMatch> ms, bool allowComp = false)
             {
-                foreach (var m in ms) if (m.Reach != "spec" && !(allowComp && m.Reach == "comp"))
-                    suppressed.Add(Fault("gen-spec-only", ("rank", Slots.RankValue(m.Rank)), ("source", S(id)), ("target", SlotTarget.ForNode(m.Row.Target).ToValue())));
+                if (ms.Count == 0) return;
+                for (var i = 0; i < ms.Count; i++)
+                {
+                    var m = ms[i];
+                    if (m.Reach != "spec" && !(allowComp && m.Reach == "comp"))
+                        suppressed.Add(Fault("gen-spec-only", ("rank", Slots.RankValue(m.Rank)), ("source", S(id)), ("target", SlotTarget.ForNode(m.Row.Target).ToValue())));
+                }
             }
 
             var state = new Dictionary<string, PairState>(StringComparer.Ordinal);
@@ -439,7 +505,7 @@ namespace RoundtripCore
             var flattened = new Dictionary<string, string?>(StringComparer.Ordinal);
             var slots = new Dictionary<string, List<string>>(StringComparer.Ordinal);
             string? EffectiveParentOf(string id) => flattened.TryGetValue(id, out var f) ? f : sNodes.TryGetValue(id, out var n) ? n.Parent : null;
-            List<string> EffectiveKids(string id) => passed.Count > 0 ? (slots.TryGetValue(id, out var l) ? l : new List<string>()) : sNodes[id].Kids;
+            List<string> EffectiveKids(string id) => passed.Count > 0 ? (slots.TryGetValue(id, out var l) ? l : EmptyIds) : sNodes[id].Kids;
 
             if (excludesRule.Count > 0 || passesRule.Count > 0)
                 foreach (var id in preorder)
@@ -536,8 +602,10 @@ namespace RoundtripCore
                 return null;
             }
 
-            var eligible = new HashSet<string>(sNodes.Keys.Where(id => !state.ContainsKey(id)), StringComparer.Ordinal);
-            var taken = new HashSet<string>(state.Values.Where(st => st.Paired != null).Select(st => st.Paired!), StringComparer.Ordinal);
+            var eligible = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in sNodes.Keys) if (!state.ContainsKey(id)) eligible.Add(id);
+            var taken = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var st in state.Values) if (st.Paired != null) taken.Add(st.Paired);
             var twins = new Dictionary<string, Dictionary<string, List<SNode>>>(StringComparer.Ordinal);
             bool UniqueSlot(SNode s, string master, Func<string, bool> isElig)
             {
@@ -546,11 +614,18 @@ namespace RoundtripCore
                 if (!twins.TryGetValue(par, out var groups))
                 {
                     var children = EffectiveKids(par);
-                    if (children.Count == 1) return true;
-                    var siblings = children.Select(k => sNodes[k]).ToList();
+                    if (children.Count <= 1) return true;
                     groups = new Dictionary<string, List<SNode>>(StringComparer.Ordinal);
-                    foreach (var ch in siblings) { var m = SlotMasterIn(ch, true); if (m != null) { if (!groups.TryGetValue(m, out var gl)) groups[m] = gl = new List<SNode>(); gl.Add(ch); } }
-                    if (siblings.All(ch => ch.From == null || (state.TryGetValue(ch.From, out var fst) && fst.Paired != null))) twins[par] = groups;
+                    var allResolved = true;
+                    for (var ci = 0; ci < children.Count; ci++)
+                    {
+                        var ch = sNodes[children[ci]];
+                        var m = SlotMasterIn(ch, true);
+                        if (m != null) { if (!groups.TryGetValue(m, out var gl)) groups[m] = gl = new List<SNode>(); gl.Add(ch); }
+                        if (allResolved && ch.From != null && !(state.TryGetValue(ch.From, out var fst) && fst.Paired != null))
+                            allResolved = false;
+                    }
+                    if (allResolved) twins[par] = groups;
                 }
                 return !groups.TryGetValue(master, out var g) || g.All(ch => ch == s || !isElig(ch.Id));
             }
@@ -760,8 +835,10 @@ namespace RoundtripCore
                 var s = sNodes[id]; if (excluded.ContainsKey(id)) continue;
                 var isAbs = absorbed.Contains(id); var self = RefOf(id);
                 var direct = policy.TargetsOnly ? self?.Node == null : policy.Execution && self == null;
-                foreach (var m in Matches(s, writesRule, direct))
+                FillMatches(s, writesRule, matchScratch, direct);
+                for (var mi = 0; mi < matchScratch.Count; mi++)
                 {
+                    var m = matchScratch[mi];
                     var row = m.Row;
                     var fact = row.IsConst ? (s.Raw.Anchor ? null : SourceFact.Set(row.ConstVal!)) : (s.Raw.Facts.TryGetValue(row.Attr, out var rf) ? rf : null);
                     if (fact == null) continue;
@@ -793,7 +870,7 @@ namespace RoundtripCore
                     if (fact.IsUnset) intent = SlotIntent.Unset;
                     else if (IsTemplateProtected(s, target, fact, m.Reach))
                     {
-                        if (target.Node == null || !written.Contains(CanonicalJson.Stringify(StrArr(new[] { id, target.Node, row.TAttr }))))
+                        if (target.Node == null || !written.Contains(new WrittenKey(id, target.Node, row.TAttr)))
                         { suppressed.Add(Fault("inherited", ("attr", S(row.Attr)), ("rank", Slots.RankValue(m.Rank)), ("source", S(id)), ("target", target.ToValue()), ("tattr", S(row.TAttr)))); continue; }
                         intent = SlotIntent.Unset; fromInh = true;
                     }
